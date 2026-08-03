@@ -1,0 +1,19 @@
+@EndUserText.label : 'Travel Management - Employee Master'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table ztravel_employee {
+
+  key client      : abap.clnt not null;
+  key employee_id : abap.char(10) not null;
+  full_name       : abap.char(80);
+  email           : abap.char(100);
+  phone           : abap.char(15);
+  department      : abap.char(30);
+  designation     : abap.char(30);
+  manager_id      : abap.char(10);
+  joining_date    : abap.dats;
+  status          : abap.char(1);
+
+}

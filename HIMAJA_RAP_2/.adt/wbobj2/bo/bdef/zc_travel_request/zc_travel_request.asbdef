@@ -1,0 +1,38 @@
+projection;
+//strict ( 2 );
+use draft;
+
+define behavior for ZC_TRAVEL_REQUEST //alias <alias_name>
+{
+  use create;
+  use update;
+  use delete;
+
+  use association _APPROVAL { create; with draft; }
+  use association _BOOKING { create; with draft; }
+  use association _EXPENSE  { create; with draft; }
+}
+
+define behavior for ZC_APPROVAL //alias <alias_item_name>
+{
+  use update;
+  use delete;
+
+  use association _TravelRequest { with draft; }
+}
+
+define behavior for ZC_BOOKINGH //alias <alias_item_name>
+{
+  use update;
+  use delete;
+
+  use association _TravelRequest { with draft; }
+}
+
+define behavior for ZC_EXPENSE //alias <alias_item_name>
+{
+  use update;
+  use delete;
+
+  use association _TravelRequest { with draft; }
+}

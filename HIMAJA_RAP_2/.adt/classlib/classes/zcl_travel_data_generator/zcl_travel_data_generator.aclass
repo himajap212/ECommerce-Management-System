@@ -1,0 +1,269 @@
+CLASS zcl_travel_data_generator DEFINITION
+  PUBLIC
+  FINAL
+  CREATE PUBLIC.
+
+  PUBLIC SECTION.
+    INTERFACES if_oo_adt_classrun.
+ENDCLASS.
+
+
+
+CLASS zcl_travel_data_generator IMPLEMENTATION.
+
+ METHOD if_oo_adt_classrun~main.
+*------------------------------------------------------------*
+* Delete Existing Data
+*------------------------------------------------------------*
+    DELETE FROM ztravel_employee.
+    DELETE FROM ztravel_expense.
+    DELETE FROM ztravel_bookingh.
+    DELETE FROM ztravel_requesth.
+    DELETE FROM ztravel_approval.
+    DELETE FROM ztravel_status.
+
+*------------------------------------------------------------*
+* Employee Data
+*------------------------------------------------------------*
+DATA lt_employee TYPE STANDARD TABLE OF ztravel_employee.
+
+lt_employee = VALUE #(
+
+( client = sy-mandt
+  employee_id = 'EMP000001'
+  full_name = 'Rahul Sharma'
+  email = 'rahul.sharma@company.com'
+  phone = '9876543210'
+  department = 'IT'
+  designation = 'ABAP Developer'
+  manager_id = 'EMP000010'
+  joining_date = '20230115'
+  status = 'A' )
+
+( client = sy-mandt
+  employee_id = 'EMP000002'
+  full_name = 'Priya Patel'
+  email = 'priya.patel@company.com'
+  phone = '9876543211'
+  department = 'Finance'
+  designation = 'Financial Analyst'
+  manager_id = 'EMP000011'
+  joining_date = '20220820'
+  status = 'A' )
+
+( client = sy-mandt
+  employee_id = 'EMP000003'
+  full_name = 'Amit Kumar'
+  email = 'amit.kumar@company.com'
+  phone = '9876543212'
+  department = 'HR'
+  designation = 'HR Executive'
+  manager_id = 'EMP000012'
+  joining_date = '20210910'
+  status = 'A' )
+
+).
+
+INSERT ztravel_employee FROM TABLE @lt_employee.
+
+*------------------------------------------------------------*
+* Status Data
+*------------------------------------------------------------*
+DATA lt_status TYPE STANDARD TABLE OF ztravel_status.
+
+lt_status = VALUE #(
+
+( client = sy-mandt
+  status_id = 'NEW'
+  status_name = 'New'
+  description = 'Travel Request Created' )
+
+( client = sy-mandt
+  status_id = 'APR'
+  status_name = 'Approved'
+  description = 'Approved by Manager' )
+
+( client = sy-mandt
+  status_id = 'REJ'
+  status_name = 'Rejected'
+  description = 'Rejected by Manager' )
+
+( client = sy-mandt
+  status_id = 'CMP'
+  status_name = 'Completed'
+  description = 'Travel Completed' )
+
+( client = sy-mandt
+  status_id = 'CAN'
+  status_name = 'Cancelled'
+  description = 'Cancelled by Employee' )
+
+).
+
+INSERT ztravel_status FROM TABLE @lt_status.
+
+*------------------------------------------------------------*
+* Travel Request Data
+*------------------------------------------------------------*
+
+DATA lt_travel TYPE STANDARD TABLE OF ztravel_requesth.
+
+lt_travel = VALUE #(
+
+( client = sy-mandt
+  travel_id = 'TRV000001'
+  employee_id = 'EMP000001'
+  manager_id = 'EMP000010'
+  from_location = 'Pune'
+  to_location = 'Bangalore'
+  travel_purpose = 'Client Meeting'
+  travel_type = 'Business'
+  start_date = '20260725'
+  end_date = '20260727'
+  estimated_cost = '15000.00'
+  currency = 'INR'
+  status_id = 'APR' )
+
+( client = sy-mandt
+  travel_id = 'TRV000002'
+  employee_id = 'EMP000002'
+  manager_id = 'EMP000011'
+  from_location = 'Mumbai'
+  to_location = 'Hyderabad'
+  travel_purpose = 'Training'
+  travel_type = 'Training'
+  start_date = '20260805'
+  end_date = '20260808'
+  estimated_cost = '12000.00'
+  currency = 'INR'
+  status_id = 'NEW' )
+
+).
+
+INSERT ztravel_requesth FROM TABLE @lt_travel.
+
+*------------------------------------------------------------*
+* Booking Data
+*------------------------------------------------------------*
+DATA lt_booking TYPE STANDARD TABLE OF ztravel_bookingh.
+
+lt_booking = VALUE #(
+
+( client = sy-mandt
+  booking_id = 'BKG000001'
+  travel_id = 'TRV000001'
+  employee_id = 'EMP000001'
+  booking_type = 'Flight'
+  vendor_name = 'Indigo'
+  reference_number = '6E512'
+  from_location = 'Pune'
+  to_location = 'Bangalore'
+  booking_date = '20260720'
+  travel_date = '20260725'
+  booking_amount = '8500.00'
+  currency = 'INR'
+  booking_status = 'CNF' )
+
+( client = sy-mandt
+  booking_id = 'BKG000002'
+  travel_id = 'TRV000002'
+  employee_id = 'EMP000002'
+  booking_type = 'Train'
+  vendor_name = 'Indian Railways'
+  reference_number = '12123'
+  from_location = 'Mumbai'
+  to_location = 'Hyderabad'
+  booking_date = '20260728'
+  travel_date = '20260805'
+  booking_amount = '1800.00'
+  currency = 'INR'
+  booking_status = 'CNF' )
+
+).
+
+INSERT ztravel_bookingh FROM TABLE @lt_booking.
+
+*------------------------------------------------------------*
+* Expense Data
+*------------------------------------------------------------*
+
+DATA lt_expense TYPE STANDARD TABLE OF ztravel_expense.
+
+lt_expense = VALUE #(
+
+( client = sy-mandt
+  expense_id = 'EXP000001'
+  travel_id = 'TRV000001'
+  employee_id = 'EMP000001'
+  expense_type = 'Taxi'
+  expense_date = '20260725'
+  bill_number = 'TX1001'
+  vendor_name = 'Ola'
+  expense_amount = '450.00'
+  currency = 'INR'
+  reimbursement_status = 'APR' )
+
+( client = sy-mandt
+  expense_id = 'EXP000002'
+  travel_id = 'TRV000001'
+  employee_id = 'EMP000001'
+  expense_type = 'Food'
+  expense_date = '20260726'
+  bill_number = 'FD1001'
+  vendor_name = 'Barbeque Nation'
+  expense_amount = '950.00'
+  currency = 'INR'
+  reimbursement_status = 'APR' )
+
+).
+
+INSERT ztravel_expense FROM TABLE @lt_expense.
+
+*------------------------------------------------------------*
+* Approval Data
+*------------------------------------------------------------*
+
+DATA lt_approval TYPE STANDARD TABLE OF ztravel_approval.
+
+lt_approval = VALUE #(
+
+( client = sy-mandt
+  approval_id = 'APR000001'
+  travel_id = 'TRV000001'
+  employee_id = 'EMP000001'
+  approver_id = 'EMP000010'
+  approval_date = '20260718'
+  status_id = 'APR'
+  comments = 'Approved for client meeting' )
+
+( client = sy-mandt
+  approval_id = 'APR000002'
+  travel_id = 'TRV000002'
+  employee_id = 'EMP000002'
+  approver_id = 'EMP000011'
+  approval_date = '20260729'
+  status_id = 'NEW'
+  comments = 'Awaiting manager approval' )
+
+).
+
+INSERT ztravel_approval FROM TABLE @lt_approval.
+
+*------------------------------------------------------------*
+* Console Output
+*------------------------------------------------------------*
+   out->write( '=====================================' ).
+   out->write( ' Travel Management Test Data Loaded' ).
+   out->write( '=====================================' ).
+   out->write( 'Employees     : 3' ).
+   out->write( 'Status     : 5' ).
+   out->write( 'Approval        : 2' ).
+   out->write( 'Requests   : 2' ).
+   out->write( 'Bookings     : 2' ).
+   out->write( 'Expenses     : 2' ).
+   out->write( '=====================================' ).
+   out->write( 'Data inserted successfully!' ).
+
+  ENDMETHOD.
+
+ENDCLASS.

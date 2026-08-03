@@ -1,0 +1,8 @@
+@EndUserText.label: 'Service Definition for Order Header'
+define service ZUI_ECOM_SERVICEHP {
+  expose ZI_CUSTOMERVH_HP     as CustomerVH;
+  expose ZI_ORDERSTATUS_VH_HP as OrderStatusVH;
+  expose ZI_ORDERID_VH_HP     as OrderIdVH;
+  expose ZC_ORDERHDRHP;
+  expose ZC_ORDERITMHP;
+}

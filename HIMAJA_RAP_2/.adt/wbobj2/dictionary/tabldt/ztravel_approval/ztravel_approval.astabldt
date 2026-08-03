@@ -1,0 +1,22 @@
+@EndUserText.label : 'Travel Management - Approval History'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table ztravel_approval {
+
+  key client            : abap.clnt not null;
+  key approval_id       : abap.char(10) not null;
+  travel_id             : abap.char(10);
+  employee_id           : abap.char(10);
+  approver_id           : abap.char(10);
+  approval_date         : abap.dats;
+  status_id             : abap.char(3);
+  comments              : abap.char(200);
+  created_by            : syuname;
+  created_at            : timestampl;
+  last_changed_by       : syuname;
+  last_changed_at       : timestampl;
+  local_last_changed_at : timestampl;
+
+}

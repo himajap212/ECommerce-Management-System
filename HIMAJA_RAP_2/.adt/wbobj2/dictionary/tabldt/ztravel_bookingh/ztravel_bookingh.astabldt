@@ -1,0 +1,29 @@
+@EndUserText.label : 'Travel Management - Bookings'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table ztravel_bookingh {
+
+  key client            : abap.clnt not null;
+  key booking_id        : abap.char(10) not null;
+  travel_id             : abap.char(10);
+  employee_id           : abap.char(10);
+  booking_type          : abap.char(20);
+  vendor_name           : abap.char(60);
+  reference_number      : abap.char(30);
+  from_location         : abap.char(50);
+  to_location           : abap.char(50);
+  booking_date          : abap.dats;
+  travel_date           : abap.dats;
+  @Semantics.amount.currencyCode : 'ztravel_bookingh.currency'
+  booking_amount        : abap.curr(15,2);
+  currency              : abap.cuky;
+  booking_status        : abap.char(3);
+  created_by            : syuname;
+  created_at            : timestampl;
+  last_changed_by       : syuname;
+  last_changed_at       : timestampl;
+  local_last_changed_at : timestampl;
+
+}

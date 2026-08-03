@@ -1,0 +1,381 @@
+TYPES ty_entity_name  TYPE ct_csp_entity_name=>element.
+TYPES ty_element_name TYPE ct_csp_flat_element_name=>element.
+TYPES ty_admin_comp   TYPE ct_csp_buffer_admin_comp=>structure.
+
+CONSTANTS:
+  BEGIN OF c_element_name,
+    %data TYPE ty_element_name VALUE ct_csp_flat_element_name=>value-pct_data,
+  END OF c_element_name.
+
+TYPES ty_buffer_operation TYPE ct_csp_buffer_operation=>element.
+CONSTANTS:
+  BEGIN OF c_buffer_operation,
+    null     TYPE ty_buffer_operation VALUE ct_csp_buffer_operation=>value-null,
+    update   TYPE ty_buffer_operation VALUE ct_csp_buffer_operation=>value-update,
+    create   TYPE ty_buffer_operation VALUE ct_csp_buffer_operation=>value-create,
+    delete   TYPE ty_buffer_operation VALUE ct_csp_buffer_operation=>value-delete,
+    recreate TYPE ty_buffer_operation VALUE ct_csp_buffer_operation=>value-recreate,
+  END OF c_buffer_operation.
+
+TYPES ty_operation_on_active TYPE ct_csp_operation_on_active=>element.
+
+CONSTANTS:
+  BEGIN OF c_operation_on_active,
+    null      TYPE ty_operation_on_active VALUE ct_csp_operation_on_active=>value-null,
+    create    TYPE ty_operation_on_active VALUE ct_csp_operation_on_active=>value-create,
+    update    TYPE ty_operation_on_active VALUE ct_csp_operation_on_active=>value-update,
+    delete    TYPE ty_operation_on_active VALUE ct_csp_operation_on_active=>value-delete,
+    unchanged TYPE ty_operation_on_active VALUE ct_csp_operation_on_active=>value-unchanged,
+    recreate  TYPE ty_operation_on_active VALUE ct_csp_operation_on_active=>value-recreate,
+    redelete  TYPE ty_operation_on_active VALUE ct_csp_operation_on_active=>value-redelete,
+  END OF c_operation_on_active.
+
+
+CLASS lcl_operation_calc DEFINITION FINAL.
+
+  PUBLIC SECTION.
+    CLASS-METHODS class_constructor.
+    METHODS constructor IMPORTING iv_entity_name TYPE ty_entity_name.
+
+    INTERFACES if_csp_srv_change_buf_op_calc.
+
+    "! gets the initial operations for a record that has to be edited in the buffer
+    METHODS get_initial_for_edit RETURNING VALUE(rs_initial_ops_for_edit) TYPE if_csp_srv_change_buf_op_calc=>ty_operations.
+
+    "! merge an edit operation into 'operation on active' and 'transactional operation'
+    "! @parameter is_existing_operations | Operations of existing record
+    "! @parameter rs_new_operations      | New operations
+    METHODS merge_edit IMPORTING is_existing_operations   TYPE if_csp_srv_change_buf_op_calc=>ty_operations ##needed
+                       RETURNING VALUE(rs_new_operations) TYPE if_csp_srv_change_buf_op_calc=>ty_operations.
+
+    "! merge a delete operation into 'operation on active' and 'transactional operation'
+    "! @parameter is_existing_operations | Operations of existing record
+    "! @parameter rs_new_operations      | New operations
+    METHODS merge_delete IMPORTING is_existing_operations   TYPE if_csp_srv_change_buf_op_calc=>ty_operations
+                         RETURNING VALUE(rs_new_operations) TYPE if_csp_srv_change_buf_op_calc=>ty_operations.
+
+  PRIVATE SECTION.
+    CLASS-DATA gt_inconsistent_state TYPE SORTED TABLE OF if_csp_srv_change_buf_op_calc=>ty_operations WITH UNIQUE KEY table_line.
+    DATA mv_entity_name TYPE ty_entity_name.
+
+ENDCLASS.
+
+
+
+CLASS lcl_operation_calc IMPLEMENTATION.
+
+  METHOD class_constructor.
+
+    "define inconsistent states of operations in the buffer
+    gt_inconsistent_state = VALUE #(
+        ( operation_on_active = c_operation_on_active-delete    operation = c_buffer_operation-delete )
+        ( operation_on_active = c_operation_on_active-create    operation = c_buffer_operation-delete )
+        ( operation_on_active = c_operation_on_active-update    operation = c_buffer_operation-delete )
+        ( operation_on_active = c_operation_on_active-null      operation = c_buffer_operation-create )
+        ( operation_on_active = c_operation_on_active-null      operation = c_buffer_operation-update )
+        ( operation_on_active = c_operation_on_active-null      operation = c_buffer_operation-delete )
+        ( operation_on_active = c_operation_on_active-null      operation = c_buffer_operation-null   )
+        ( operation_on_active = c_operation_on_active-recreate  operation = c_buffer_operation-delete )
+        ( operation_on_active = c_operation_on_active-redelete  operation = c_buffer_operation-delete )
+        ( operation_on_active = c_operation_on_active-null      operation = c_buffer_operation-recreate )
+        ( operation_on_active = c_operation_on_active-redelete  operation = c_buffer_operation-recreate ) ).
+
+  ENDMETHOD.
+
+
+  METHOD constructor.
+    mv_entity_name = iv_entity_name.
+  ENDMETHOD.
+
+
+  METHOD if_csp_srv_change_buf_op_calc~merge_create.
+
+    IF line_exists( gt_inconsistent_state[ table_line = is_existing_operations ] ).
+      RAISE SHORTDUMP NEW cx_csp_srv_internal( textid      = cx_csp_srv_internal=>buf_inconsistent_operations
+                                               entity_name = mv_entity_name )->enrich( ).
+    ENDIF.
+
+    TRY.
+        rs_new_operations = SWITCH #(
+            LET textid = cx_csp_srv_internal=>buf_create_twice IN
+            is_existing_operations-operation_on_active
+
+            WHEN c_operation_on_active-create OR " NEW draft
+                 c_operation_on_active-update OR " EDIT draft
+                 c_operation_on_active-recreate  " re-created EDIT or NEW draft
+                   "this covers buffer operations none, update, create; delete is covered by definition in "gt_inconsistent_state"
+              THEN THROW cx_csp_srv_internal( textid = textid  entity_name = mv_entity_name )
+
+            WHEN c_operation_on_active-unchanged
+              THEN SWITCH #( is_existing_operations-operation
+                             WHEN c_buffer_operation-delete "new draft having been discarded previously and being and created again now
+                             THEN VALUE #( operation_on_active = c_operation_on_active-create
+                             operation           = c_buffer_operation-recreate )
+                             ELSE " EDIT draft (Create not update)
+                                  THROW cx_csp_srv_internal( textid = textid  entity_name = mv_entity_name ) )
+
+            WHEN c_operation_on_active-delete
+              THEN SWITCH #( is_existing_operations-operation
+                             WHEN c_buffer_operation-null OR c_buffer_operation-update
+                             OR c_buffer_operation-recreate
+                               THEN VALUE #( operation_on_active = c_operation_on_active-recreate
+                                 operation           = c_buffer_operation-recreate )
+                             WHEN c_buffer_operation-create
+                               THEN VALUE #( operation_on_active = c_operation_on_active-recreate
+                                 operation           = c_buffer_operation-create ) )
+            WHEN c_operation_on_active-redelete
+              THEN SWITCH #( is_existing_operations-operation
+                             WHEN c_buffer_operation-null
+                               THEN VALUE #( operation_on_active = c_operation_on_active-create
+                               operation           = c_buffer_operation-recreate )
+                             WHEN c_buffer_operation-update
+                               THEN VALUE #( operation_on_active = c_operation_on_active-create
+                               operation           = c_buffer_operation-recreate )
+                             WHEN c_buffer_operation-create
+                               THEN VALUE #( operation_on_active = c_operation_on_active-create
+                               operation           = c_buffer_operation-create ) ) ).
+      CATCH cx_csp_srv_internal INTO DATA(lx_srv).
+        RAISE SHORTDUMP lx_srv->enrich( ).
+    ENDTRY.
+  ENDMETHOD.
+
+
+  METHOD if_csp_srv_change_buf_op_calc~merge_update.
+
+    IF line_exists( gt_inconsistent_state[ table_line = is_existing_operations ] ).
+      RAISE SHORTDUMP NEW cx_csp_srv_internal( textid      = cx_csp_srv_internal=>buf_inconsistent_operations
+                                               entity_name = mv_entity_name )->enrich( ).
+    ENDIF.
+
+    TRY.
+        rs_new_operations = SWITCH #(
+           LET textid = cx_csp_srv_internal=>buf_update_deleted IN
+           is_existing_operations-operation_on_active
+           WHEN c_operation_on_active-unchanged
+             THEN SWITCH #( is_existing_operations-operation
+                            WHEN c_buffer_operation-null
+                              THEN VALUE #( operation_on_active = c_operation_on_active-update
+                        operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-create
+                              THEN VALUE #( operation_on_active = c_operation_on_active-update
+                        operation           = c_buffer_operation-create )
+                            WHEN c_buffer_operation-update
+                              THEN VALUE #( operation_on_active = c_operation_on_active-update
+                        operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-recreate
+                              THEN VALUE #( operation_on_active = c_operation_on_active-update
+                        operation           = c_buffer_operation-recreate )
+                            WHEN c_buffer_operation-delete
+                              THEN THROW cx_csp_srv_internal( textid      = textid
+                                          entity_name = mv_entity_name ) )
+           WHEN c_operation_on_active-create
+             THEN SWITCH #( is_existing_operations-operation
+                            WHEN c_buffer_operation-null
+                              THEN VALUE #( operation_on_active = c_operation_on_active-create
+                           operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-create
+                              THEN VALUE #( operation_on_active = c_operation_on_active-create
+                           operation           = c_buffer_operation-create )
+                            WHEN c_buffer_operation-recreate
+                              THEN VALUE #( operation_on_active = c_operation_on_active-create
+                           operation           = c_buffer_operation-recreate )
+                            WHEN c_buffer_operation-update
+                              THEN VALUE #( operation_on_active = c_operation_on_active-create
+                           operation           = c_buffer_operation-update ) )
+           WHEN c_operation_on_active-update
+             THEN SWITCH #( is_existing_operations-operation
+                            WHEN c_buffer_operation-null
+                              THEN VALUE #( operation_on_active = c_operation_on_active-update
+                           operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-create
+                              THEN VALUE #( operation_on_active = c_operation_on_active-update
+                           operation           = c_buffer_operation-create )
+                            WHEN c_buffer_operation-recreate
+                              THEN VALUE #( operation_on_active = c_operation_on_active-update
+                           operation           = c_buffer_operation-recreate )
+                            WHEN c_buffer_operation-update
+                              THEN VALUE #( operation_on_active = c_operation_on_active-update
+                           operation           = c_buffer_operation-update ) )
+                "this covers buffer operations none, update, create; delete is covered by definition in "gt_inconsistent_state"
+           WHEN c_operation_on_active-recreate
+             THEN SWITCH #( is_existing_operations-operation
+                            WHEN c_buffer_operation-null
+                              THEN VALUE #( operation_on_active = c_operation_on_active-recreate
+                         operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-create
+                              THEN VALUE #( operation_on_active = c_operation_on_active-recreate
+                         operation           = c_buffer_operation-create )
+                            WHEN c_buffer_operation-recreate
+                              THEN VALUE #( operation_on_active = c_operation_on_active-recreate
+                         operation           = c_buffer_operation-recreate )
+                            WHEN c_buffer_operation-update
+                              THEN VALUE #( operation_on_active = c_operation_on_active-recreate
+                         operation           = c_buffer_operation-update ) )
+           WHEN c_operation_on_active-delete OR
+                c_operation_on_active-redelete
+             THEN THROW cx_csp_srv_internal( textid = textid  entity_name = mv_entity_name ) ).
+      CATCH cx_csp_srv_internal INTO DATA(lx_srv).
+        RAISE SHORTDUMP lx_srv->enrich( ).
+    ENDTRY.
+  ENDMETHOD.
+
+
+  METHOD if_csp_srv_change_buf_op_calc~get_initial_for_create.
+    rs_initial_ops_for_create = VALUE #( operation_on_active = c_operation_on_active-create
+                                         operation           = c_buffer_operation-create ).
+  ENDMETHOD.
+
+
+  METHOD if_csp_srv_change_buf_op_calc~get_initial_for_update.
+
+    cl_csp_exc_dump_wrapper=>get_instance(
+                          )->raise_shortdump(
+                              NEW cx_csp_srv_internal( textid      = cx_csp_srv_internal=>draft_buf_update_not_loaded
+                                                       entity_name = mv_entity_name ) ).
+
+  ENDMETHOD.
+
+
+  METHOD merge_delete.
+
+    IF line_exists( gt_inconsistent_state[ table_line = is_existing_operations ] ).
+      RAISE SHORTDUMP NEW cx_csp_srv_internal( textid      = cx_csp_srv_internal=>buf_inconsistent_operations
+                                               entity_name = mv_entity_name )->enrich( ).
+    ENDIF.
+
+    TRY.
+        rs_new_operations = SWITCH #(
+           LET textid = cx_csp_srv_internal=>buf_delete_deleted IN
+           is_existing_operations-operation_on_active
+           WHEN c_operation_on_active-unchanged
+             THEN SWITCH #( is_existing_operations-operation
+                            WHEN c_buffer_operation-null
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                        operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-create
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                        operation           = c_buffer_operation-create )
+                            WHEN c_buffer_operation-update
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                        operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-recreate
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                        operation           = c_buffer_operation-recreate )
+                            WHEN c_buffer_operation-delete
+                              THEN THROW cx_csp_srv_internal( textid      = textid
+                                          entity_name = mv_entity_name ) ) "delete discarded
+           WHEN c_operation_on_active-create
+             THEN SWITCH #( is_existing_operations-operation
+                            WHEN c_buffer_operation-null
+                              THEN VALUE #( operation_on_active = c_operation_on_active-redelete
+                           operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-create
+                              THEN VALUE #( operation_on_active = c_operation_on_active-redelete
+                           operation           = c_buffer_operation-create )
+                            WHEN c_buffer_operation-update
+                              THEN VALUE #( operation_on_active = c_operation_on_active-redelete
+                           operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-recreate
+                              THEN VALUE #( operation_on_active = c_operation_on_active-redelete
+                           operation           = c_buffer_operation-update ) )
+           WHEN c_operation_on_active-update
+             THEN SWITCH #( is_existing_operations-operation
+                            WHEN c_buffer_operation-null
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                           operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-create
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                           operation           = c_buffer_operation-create )
+                            WHEN c_buffer_operation-recreate
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                           operation           = c_buffer_operation-recreate )
+                            WHEN c_buffer_operation-update
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                           operation           = c_buffer_operation-update ) )
+           WHEN c_operation_on_active-recreate
+             THEN SWITCH #( is_existing_operations-operation
+                            WHEN c_buffer_operation-null
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                         operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-create
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                         operation           = c_buffer_operation-create )
+                            WHEN c_buffer_operation-update
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                         operation           = c_buffer_operation-update )
+                            WHEN c_buffer_operation-recreate
+                              THEN VALUE #( operation_on_active = c_operation_on_active-delete
+                         operation           = c_buffer_operation-update ) )
+           WHEN c_operation_on_active-delete OR
+                c_operation_on_active-redelete
+             THEN THROW cx_csp_srv_internal( textid = textid  entity_name = mv_entity_name ) ).
+      CATCH cx_csp_srv_internal INTO DATA(lx_srv).
+        RAISE SHORTDUMP lx_srv->enrich( ).
+    ENDTRY.
+  ENDMETHOD.
+
+
+  METHOD get_initial_for_edit.
+    rs_initial_ops_for_edit = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                       operation           = c_buffer_operation-create ).
+  ENDMETHOD.
+
+
+  METHOD merge_edit.
+    TRY.
+        rs_new_operations = COND #(
+          WHEN is_existing_operations-operation           = c_buffer_operation-delete
+           AND is_existing_operations-operation_on_active = c_operation_on_active-unchanged
+          THEN VALUE #( operation           = c_buffer_operation-recreate
+                        operation_on_active = c_operation_on_active-unchanged )
+          ELSE THROW cx_csp_srv_internal( textid      = cx_csp_srv_internal=>buf_inconsistent_operations
+                                          entity_name = mv_entity_name ) ).
+      CATCH cx_csp_srv_internal INTO DATA(lx_srv).
+        RAISE SHORTDUMP lx_srv->enrich( ).
+    ENDTRY.
+  ENDMETHOD.
+
+
+  METHOD if_csp_srv_change_buf_op_calc~get_initial_for_delete_in_luw.
+    rs_initial_ops_for_delete = VALUE #( operation           = c_buffer_operation-delete
+                                         operation_on_active = c_operation_on_active-unchanged ).
+  ENDMETHOD.
+
+
+  METHOD if_csp_srv_change_buf_op_calc~merge_delete_in_luw.
+    IF line_exists( gt_inconsistent_state[ table_line = is_existing_operations ] ).
+      RAISE SHORTDUMP NEW cx_csp_srv_internal( textid      = cx_csp_srv_internal=>buf_inconsistent_operations
+                                               entity_name = mv_entity_name )->enrich( ).
+    ENDIF.
+    TRY.
+        rs_new_operations = COND #(
+          WHEN is_existing_operations-operation = c_buffer_operation-create
+            THEN VALUE #( obsolete = abap_true )
+          WHEN is_existing_operations-operation = c_buffer_operation-recreate
+            THEN SWITCH #( is_existing_operations-operation_on_active
+                           WHEN c_operation_on_active-recreate
+                             THEN VALUE #( operation           = c_buffer_operation-delete
+operation_on_active = c_operation_on_active-unchanged )
+                           WHEN c_operation_on_active-create
+                             THEN VALUE #( operation           = c_buffer_operation-delete
+operation_on_active = c_operation_on_active-unchanged )
+                           WHEN c_operation_on_active-unchanged
+                             THEN VALUE #( operation = c_buffer_operation-delete operation_on_active = c_operation_on_active-unchanged )
+                           WHEN c_operation_on_active-update
+                             THEN VALUE #( operation           = c_buffer_operation-delete
+operation_on_active = c_operation_on_active-unchanged )
+                           WHEN c_operation_on_active-delete
+                             THEN VALUE #( operation           = c_buffer_operation-delete
+operation_on_active = c_operation_on_active-unchanged )
+                           ELSE VALUE #( obsolete = abap_true ) )
+          WHEN is_existing_operations-operation = c_buffer_operation-update
+            OR is_existing_operations-operation = c_buffer_operation-null
+            THEN VALUE #( operation = c_buffer_operation-delete  operation_on_active = c_operation_on_active-unchanged )
+          ELSE THROW cx_csp_srv_internal( textid      = cx_csp_srv_internal=>buf_delete_deleted
+                                          entity_name = mv_entity_name ) ).
+      CATCH cx_csp_srv_internal INTO DATA(lx_srv).
+        RAISE SHORTDUMP lx_srv->enrich( ).
+    ENDTRY.
+  ENDMETHOD.
+
+ENDCLASS.

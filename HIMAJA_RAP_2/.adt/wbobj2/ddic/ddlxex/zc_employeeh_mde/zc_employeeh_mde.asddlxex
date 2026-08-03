@@ -1,0 +1,15 @@
+@Metadata.layer: #CORE
+annotate entity ZC_EMPLOYEEH with
+{
+  @UI.lineItem: [{ position: 10 }]
+  EmployeeId;
+
+  @UI.lineItem: [{ position: 20 }]
+  FullName;
+
+  @UI.lineItem: [{ position: 30 }]
+  Department;
+
+  @UI.lineItem: [{ position: 40 }]
+  Designation;
+}

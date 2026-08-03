@@ -1,0 +1,13 @@
+@EndUserText.label : 'Status Master'
+@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table ztravel_status {
+
+  key client    : abap.clnt not null;
+  key status_id : abap.char(3) not null;
+  status_name   : abap.char(30);
+  description   : abap.char(100);
+
+}

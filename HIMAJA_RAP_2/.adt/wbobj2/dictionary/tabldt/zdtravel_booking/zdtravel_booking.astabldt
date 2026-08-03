@@ -1,0 +1,30 @@
+@EndUserText.label : 'Draft table for entity ZI_BOOKINGH'
+@AbapCatalog.enhancement.category : #EXTENSIBLE_ANY
+@AbapCatalog.tableCategory : #TRANSPARENT
+@AbapCatalog.deliveryClass : #A
+@AbapCatalog.dataMaintenance : #RESTRICTED
+define table zdtravel_booking {
+
+  key mandt          : mandt not null;
+  key bookingid      : abap.char(10) not null;
+  travelid           : abap.char(10);
+  employeeid         : abap.char(10);
+  bookingtype        : abap.char(20);
+  vendorname         : abap.char(60);
+  referencenumber    : abap.char(30);
+  fromlocation       : abap.char(50);
+  tolocation         : abap.char(50);
+  bookingdate        : abap.dats;
+  traveldate         : abap.dats;
+  @Semantics.amount.currencyCode : 'zdtravel_booking.currency'
+  bookingamount      : abap.curr(15,2);
+  currency           : abap.cuky;
+  bookingstatus      : abap.char(3);
+  createdby          : syuname;
+  createdat          : timestampl;
+  lastchangedby      : syuname;
+  lastchangedat      : timestampl;
+  locallastchangedat : timestampl;
+  "%admin"           : include sych_bdl_draft_admin_inc;
+
+}

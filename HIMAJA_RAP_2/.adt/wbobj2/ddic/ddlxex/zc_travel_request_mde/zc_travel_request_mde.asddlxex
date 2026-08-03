@@ -1,0 +1,79 @@
+@Metadata.layer: #CORE
+
+@UI.headerInfo: {
+    typeName: 'Travel Request',
+    typeNamePlural: 'Travel Requests',
+    title: { value: 'TravelId' },
+    description: { value: 'TravelPurpose' }
+  }
+
+annotate entity ZC_TRAVEL_REQUEST with
+{
+  
+   @UI.facet: [
+    {
+      id: 'GeneralInfo',
+      label: 'General Information',
+      type: #IDENTIFICATION_REFERENCE,
+      position: 10
+    },
+    {
+      id: 'Bookings',
+      label: 'Bookings',
+      type: #LINEITEM_REFERENCE,
+      position: 20,
+      targetElement: '_Booking'
+    },
+    {
+      id: 'Expenses',
+      label: 'Expenses',
+      type: #LINEITEM_REFERENCE,
+      position: 30,
+      targetElement: '_Expense'
+    },
+    {
+      id: 'Approvals',
+      label: 'Approvals',
+      type: #LINEITEM_REFERENCE,
+      position: 40,
+      targetElement: '_Approval'
+    }
+  ]
+  @UI.lineItem: [{ position: 10 }]
+  @UI.identification: [{ position: 10 }]
+  TravelId;
+
+  @UI.lineItem: [{ position: 20 }]
+  @UI.identification: [{ position: 20 }]
+  EmployeeId;
+
+  @UI.lineItem: [{ position: 30 }]
+  @UI.identification: [{ position: 30 }]
+  FromLocation;
+
+  @UI.lineItem: [{ position: 40 }]
+  @UI.identification: [{ position: 40 }]
+  ToLocation;
+
+  @UI.lineItem: [{ position: 50 }]
+  @UI.identification: [{ position: 50 }]
+  TravelPurpose;
+
+  @UI.lineItem: [{ position: 60 }]
+  @UI.selectionField: [{ position: 10 }]
+  TravelType;
+
+  @UI.lineItem: [{ position: 70 }]
+  StartDate;
+
+  @UI.lineItem: [{ position: 80 }]
+  EndDate;
+
+  @UI.lineItem: [{ position: 90 }]
+  EstimatedCost;
+
+  @UI.lineItem: [{ position: 100 }]
+  @UI.selectionField: [{ position: 20 }]
+  StatusId;
+
+}
