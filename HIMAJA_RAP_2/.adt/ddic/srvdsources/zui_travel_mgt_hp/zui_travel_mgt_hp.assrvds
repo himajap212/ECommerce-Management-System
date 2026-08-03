@@ -1,7 +1,0 @@
-@EndUserText.label: 'Travel Project Service Defintion'
-define service ZUI_TRAVEL_MGT_HP {
-  expose ZC_TRAVEL_REQUEST as TravelRequest;
-  expose ZC_BOOKINGH       as Booking;
-  expose ZC_EXPENSE        as Expense;
-  expose ZC_APPROVAL       as Approval;
-}
