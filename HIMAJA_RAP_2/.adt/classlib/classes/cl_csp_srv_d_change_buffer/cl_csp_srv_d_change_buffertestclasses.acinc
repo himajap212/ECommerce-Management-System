@@ -1,0 +1,3464 @@
+" **** entity type definitions
+TYPES ty_admin TYPE ct_csp_behavior_buffer_admin=>structure.
+" - root
+TYPES:
+  BEGIN OF ty_root_key,
+    key TYPE string,
+  END OF ty_root_key.
+
+TYPES BEGIN OF ty_root_pkey.
+        INCLUDE TYPE     ty_root_key AS %pky.
+TYPES END OF   ty_root_pkey.
+
+TYPES tt_root_key_std TYPE STANDARD TABLE OF ty_root_pkey WITH EMPTY KEY.
+
+TYPES:
+  BEGIN OF ty_root_control,
+    key    TYPE x LENGTH 1,
+    field1 TYPE x LENGTH 1,
+    field2 TYPE x LENGTH 1,
+  END OF ty_root_control.
+
+TYPES BEGIN OF ty_root_wo_tky.
+        INCLUDE TYPE     ty_root_key AS %pky.
+TYPES   field1 TYPE string.
+TYPES   field2 TYPE string.
+TYPES END OF   ty_root_wo_tky.
+
+TYPES BEGIN OF ty_root_read_result.
+        INCLUDE TYPE     ty_root_wo_tky AS %data.
+TYPES   %control TYPE ty_root_control.
+TYPES END OF   ty_root_read_result.
+
+TYPES tt_root_read_result TYPE STANDARD TABLE OF ty_root_read_result WITH EMPTY KEY.
+
+TYPES BEGIN OF ty_root_for_buffering.
+TYPES   admin TYPE ty_admin.
+TYPES   BEGIN OF content.
+          INCLUDE TYPE ty_root_wo_tky AS %data.
+TYPES     %control TYPE ty_root_control.
+TYPES   END OF content.
+TYPES END OF ty_root_for_buffering.
+
+TYPES tt_root_for_buffering TYPE HASHED TABLE OF ty_root_for_buffering WITH UNIQUE KEY content-%pky
+  WITH NON-UNIQUE SORTED KEY operation COMPONENTS admin-operation.
+
+
+TYPES: BEGIN OF ty_entity_for_modify,
+         elem TYPE string,
+         begin of %pky,
+           pky TYPE string,
+         end of %pky,
+         begin of %data,
+           data type string,
+         end of %data,
+         BEGIN OF %control,
+           elem TYPE x LENGTH 1,
+         END OF %control,
+       END OF ty_entity_for_modify.
+
+
+" *** lth entity: Entity definition
+CLASS lth_entity DEFINITION FINAL FOR TESTING.
+
+  PUBLIC SECTION.
+
+    CONSTANTS c_entity_name TYPE ct_csp_entity_name=>element VALUE `DUMMYENTITY`.
+
+    TYPES tt_entity_for_modify TYPE STANDARD TABLE OF ty_entity_for_modify WITH EMPTY KEY .
+    TYPES tt_instance          TYPE STANDARD TABLE OF i WITH EMPTY KEY.
+
+    METHODS get_read_result IMPORTING it_instance           TYPE tt_instance
+                            RETURNING VALUE(rt_read_result) TYPE tt_root_read_result.
+
+    METHODS get_pkeys IMPORTING it_instance    TYPE tt_instance
+                      RETURNING VALUE(rt_pkey) TYPE tt_root_key_std.
+
+    METHODS get_buffer_table IMPORTING it_instance      TYPE tt_instance
+                                       is_operations    TYPE if_csp_srv_change_buf_op_calc=>ty_operations
+                                       is_control       TYPE ty_root_control OPTIONAL
+                             RETURNING VALUE(rt_buffer) TYPE tt_root_for_buffering.
+
+ENDCLASS.
+
+
+
+CLASS lth_entity IMPLEMENTATION.
+
+  METHOD get_read_result.
+    rt_read_result = VALUE #( FOR inst IN it_instance
+                              ( key    = |key-{ inst }|
+                                field1 = |f1-{ inst }|
+                                field2 = |f2-{ inst }| ) ).
+  ENDMETHOD.
+
+
+  METHOD get_buffer_table.
+    rt_buffer = VALUE #( FOR inst IN it_instance
+                         ( admin   = CORRESPONDING #( is_operations )
+                           content = VALUE #( key      = |key-{ inst }|
+                                              field1   = |f1-{ inst }|
+                                              field2   = |f2-{ inst }|
+                                              %control = is_control  ) ) ).
+  ENDMETHOD.
+
+
+  METHOD get_pkeys.
+    rt_pkey = VALUE #( FOR inst IN it_instance
+                       ( key = |key-{ inst }| ) ).
+  ENDMETHOD.
+
+ENDCLASS.
+
+
+
+" *** ltd_common implementation: Test double for common buffer implementation
+CLASS ltd_common_implementation DEFINITION FINAL FOR TESTING.
+  PUBLIC SECTION.
+    TYPES tt_element_name          TYPE ct_csp_flat_element_name=>sorted_table.
+    TYPES ty_read_authority_status TYPE ct_csp_read_authority_status=>element.
+
+    TYPES:
+      BEGIN OF ty_protocol,
+        BEGIN OF create,
+          BEGIN OF import,
+            it_buffer_content_for_create TYPE lth_entity=>tt_entity_for_modify,
+          END OF import,
+        END OF create,
+        BEGIN OF update,
+          BEGIN OF import,
+            it_for_update          TYPE lth_entity=>tt_entity_for_modify,
+            it_non_control_element TYPE tt_element_name,
+          END OF import,
+        END OF update,
+        BEGIN OF delete_in_luw,
+          BEGIN OF import,
+            it_for_delete TYPE lth_entity=>tt_entity_for_modify,
+          END OF import,
+        END OF delete_in_luw,
+        BEGIN OF cleanup,
+          called TYPE abap_bool,
+        END OF cleanup,
+        BEGIN OF get_changes,
+          BEGIN OF result,
+            es_create   TYPE if_csp_srv_d_modify_buffer=>ty_changed_draft_entity,
+            es_recreate TYPE if_csp_srv_d_modify_buffer=>ty_changed_draft_entity,
+            es_update   TYPE if_csp_srv_d_modify_buffer=>ty_changed_draft_entity,
+            er_delete   TYPE REF TO data,
+          END OF result,
+        END OF get_changes,
+        BEGIN OF read_authority_status,
+          instance              TYPE lth_entity=>tt_entity_for_modify,
+          read_authority_status TYPE ty_read_authority_status,
+        END OF read_authority_status,
+        BEGIN OF synchronize_buffer,
+          it_content_for_create   TYPE lth_entity=>tt_entity_for_modify,
+          it_content_for_recreate TYPE lth_entity=>tt_entity_for_modify,
+          it_content_for_update   TYPE lth_entity=>tt_entity_for_modify,
+        END OF synchronize_buffer,
+      END OF ty_protocol.
+
+    INTERFACES if_csp_srv_change_buf_common PARTIALLY IMPLEMENTED.
+
+    METHODS get_protocol                  RETURNING VALUE(rs_protocol) TYPE ty_protocol.
+    METHODS inject_result_for_get_changes IMPORTING is_result          TYPE ty_protocol-get_changes-result.
+  PRIVATE SECTION.
+    DATA ms_protocol TYPE ty_protocol.
+
+ENDCLASS.
+
+
+
+CLASS ltd_common_implementation IMPLEMENTATION.
+
+  METHOD if_csp_srv_change_buf_common~create.
+    ms_protocol-create-import-it_buffer_content_for_create = it_entity_as_buffer_content.
+  ENDMETHOD.
+
+
+  METHOD if_csp_srv_change_buf_common~cleanup.
+    ms_protocol-cleanup-called = abap_true.
+  ENDMETHOD.
+
+
+  METHOD if_csp_srv_change_buf_common~update.
+    ms_protocol-update-import = VALUE #( it_for_update          = it_entity_for_update
+                                         it_non_control_element = it_non_control_element ).
+  ENDMETHOD.
+
+
+  METHOD if_csp_srv_change_buf_common~get_changes.
+    es_create   = ms_protocol-get_changes-result-es_create.
+    es_recreate = ms_protocol-get_changes-result-es_recreate.
+    es_update   = ms_protocol-get_changes-result-es_update.
+    er_delete   = ms_protocol-get_changes-result-er_delete.
+  ENDMETHOD.
+
+
+  METHOD if_csp_srv_change_buf_common~delete_in_luw.
+    ms_protocol-delete_in_luw-import-it_for_delete = it_pkey_for_delete.
+  ENDMETHOD.
+
+
+  METHOD if_csp_srv_change_buf_common~synchronize_buffer.
+    ms_protocol-synchronize_buffer = VALUE #( it_content_for_create   = it_content_for_create
+                                              it_content_for_recreate = it_content_for_recreate
+                                              it_content_for_update   = it_content_for_update ).
+  ENDMETHOD.
+
+
+  METHOD get_protocol.
+    rs_protocol = ms_protocol.
+  ENDMETHOD.
+
+
+  METHOD inject_result_for_get_changes.
+    ms_protocol-get_changes-result = is_result.
+  ENDMETHOD.
+
+ENDCLASS.
+
+
+
+CLASS ltd_common_read_impl DEFINITION
+  FINAL
+  FOR TESTING.
+
+  PUBLIC SECTION.
+    INTERFACES if_csp_srv_read_buf_common PARTIALLY IMPLEMENTED.
+
+    TYPES ty_read_authority_status TYPE ct_csp_read_authority_status=>element.
+
+    TYPES: BEGIN OF ty_input,
+             BEGIN OF read_authority_status,
+               instance              TYPE lth_entity=>tt_entity_for_modify,
+               read_authority_status TYPE ty_read_authority_status,
+             END OF read_authority_status,
+           END OF ty_input.
+
+    METHODS assert_received_input IMPORTING is_exp_input TYPE ty_input.
+
+  PRIVATE SECTION.
+    DATA ms_received_input TYPE ty_input.
+
+ENDCLASS.
+
+
+
+CLASS ltd_common_read_impl IMPLEMENTATION.
+
+  METHOD if_csp_srv_read_buf_common~set_read_authority_status.
+    ms_received_input-read_authority_status = VALUE #( instance              = it_instance
+                                                       read_authority_status = iv_read_authority_status ).
+  ENDMETHOD.
+
+
+  METHOD assert_received_input.
+
+    NEW th_csp_utl_comparator( )->compare( i_1 = is_exp_input
+                                           i_2 = ms_received_input )->assert_equals( ).
+
+  ENDMETHOD.
+
+ENDCLASS.
+
+
+
+" **** ltd_common members: Test double for common buffer members
+CLASS ltd_common_members DEFINITION FINAL FOR TESTING.
+  PUBLIC SECTION.
+    INTERFACES if_csp_srv_change_buf_members PARTIALLY IMPLEMENTED.
+    METHODS new_generic_buffer_table.
+    METHODS new_buffer_table_for_root IMPORTING it_root_buffer TYPE tt_root_for_buffering OPTIONAL.
+    METHODS set_entity_name.
+ENDCLASS.
+
+
+
+CLASS ltd_common_members IMPLEMENTATION.
+
+  METHOD if_csp_srv_change_buf_members~set_changed.
+    if_csp_srv_change_buf_members~mv_has_changes = abap_true.
+  ENDMETHOD.
+
+
+  METHOD new_buffer_table_for_root.
+    if_csp_srv_change_buf_members~mrt_buffer = NEW tt_root_for_buffering( it_root_buffer ).
+    DATA lrs_buffer TYPE REF TO ty_root_for_buffering.
+    lrs_buffer = NEW #( ).
+    if_csp_srv_change_buf_members~mrs_buffer_wa = lrs_buffer.
+    if_csp_srv_change_buf_members~mrs_admin = REF #( lrs_buffer->admin ).
+    if_csp_srv_change_buf_members~mrs_content = REF #( lrs_buffer->content ).
+    if_csp_srv_change_buf_members~mrs_data = REF #( lrs_buffer->content-%data ).
+    if_csp_srv_change_buf_members~mrs_control = REF #( lrs_buffer->content-%control ).
+    if_csp_srv_change_buf_members~mrs_pkey = REF #( lrs_buffer->content-%pky ).
+  ENDMETHOD.
+
+
+  METHOD new_generic_buffer_table.
+    if_csp_srv_change_buf_members~mrt_buffer = NEW lth_entity=>tt_entity_for_modify( ( elem = `Buftab` ) ).
+  ENDMETHOD.
+
+
+  METHOD set_entity_name.
+    if_csp_srv_change_buf_members~mv_entity_name = lth_entity=>c_entity_name.
+  ENDMETHOD.
+
+ENDCLASS.
+
+
+" **** ltc_draft_buffer: Testing the draft buffer implementation
+CLASS ltc_draft_buffer DEFINITION DEFERRED.
+CLASS cl_csp_srv_d_change_buffer DEFINITION LOCAL FRIENDS ltc_draft_buffer.
+CLASS ltc_draft_buffer DEFINITION
+  FINAL
+  FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT.
+
+  PRIVATE SECTION.
+    CONSTANTS c_read_authority_status LIKE ct_csp_read_authority_status=>value VALUE ct_csp_read_authority_status=>value.
+
+    DATA mo_under_test            TYPE REF TO if_csp_srv_d_modify_buffer.
+    DATA mo_buffer                TYPE REF TO cl_csp_srv_d_change_buffer.
+    DATA mo_common_members        TYPE REF TO ltd_common_members.
+    DATA mo_common_implementation TYPE REF TO ltd_common_implementation.
+    DATA mo_common_read_impl      TYPE REF TO ltd_common_read_impl.
+    DATA mo_entity                TYPE REF TO lth_entity.
+    DATA mo_dump_wrapper_double   TYPE REF TO td_csp_exc_dump_wrapper ##NEEDED.
+
+    METHODS setup.
+    METHODS create                       FOR TESTING.
+    METHODS get_changes                  FOR TESTING.
+    METHODS cleanup                      FOR TESTING.
+    METHODS delete_merge_to_obsolete     FOR TESTING.
+    METHODS delete_merge_to_op_delete    FOR TESTING.
+    METHODS delete_merge_to_op_update    FOR TESTING.
+    METHODS delete_without_data          FOR TESTING.
+    METHODS delete_wo_merge_not_allowed  FOR TESTING.
+    METHODS delete_multiple              FOR TESTING.
+    METHODS discard                      FOR TESTING.
+    METHODS update                       FOR TESTING.
+    METHODS has_changes                  FOR TESTING.
+    METHODS get_buffer_table             FOR TESTING.
+    METHODS set_read_authority_status    FOR TESTING.
+    METHODS synchronize_buffer           FOR TESTING.
+    METHODS get_state                    FOR TESTING.
+    METHODS edit_for_new_buf_record      FOR TESTING.
+    METHODS edit_discarded               FOR TESTING.
+    METHODS edit_discarded_non_discarded FOR TESTING.
+    METHODS edit_multiple                FOR TESTING.
+    METHODS set_loaded_for_update_delete FOR TESTING.
+
+    METHODS verify_buffer_table IMPORTING it_buffer_exp TYPE tt_root_for_buffering.
+ENDCLASS.
+
+
+
+CLASS ltc_draft_buffer IMPLEMENTATION.
+
+  METHOD setup.
+
+    mo_common_members = NEW #( ).
+    mo_buffer = NEW cl_csp_srv_d_change_buffer( mo_common_members ).
+    mo_under_test = mo_buffer.
+    mo_common_implementation = NEW #( ).
+    mo_common_read_impl = NEW #( ).
+    mo_buffer->mo_common_implementation = mo_common_implementation.
+    mo_buffer->mo_common_read_buf_impl  = mo_common_read_impl.
+    mo_entity = NEW #( ).
+    td_csp_exception_exit=>allow_exit_from_shortdumps( ).
+    mo_dump_wrapper_double = td_csp_exc_dump_wrapper=>create_and_inject( ).
+
+  ENDMETHOD.
+
+
+  METHOD create.
+    "prepare
+    DATA(lt_for_create) = VALUE lth_entity=>tt_entity_for_modify( ( elem = `Create` ) ).
+    "exercise
+    mo_under_test->if_csp_srv_modify_buffer~create( lt_for_create ).
+    "verify
+    cl_abap_unit_assert=>assert_equals(
+        exp = lt_for_create
+        act = mo_common_implementation->get_protocol( )-create-import-it_buffer_content_for_create ).
+  ENDMETHOD.
+
+
+  METHOD get_changes.
+
+    "prepare
+    DATA(lrt_instance) = NEW lth_entity=>tt_entity_for_modify( ( elem = `instance` ) ).
+    mo_common_implementation->inject_result_for_get_changes( is_result = VALUE #(
+                                                                 es_create   = VALUE #( instances_ref = lrt_instance )
+                                                                 es_recreate = VALUE #( instances_ref = lrt_instance )
+                                                                 es_update   = VALUE #( instances_ref = lrt_instance )
+                                                                 er_delete   = lrt_instance ) ).
+
+    "exercise
+    mo_under_test->get_changes( IMPORTING es_create   = DATA(ls_create_act)
+                                          es_recreate = DATA(ls_recreate_act)
+                                          es_update   = DATA(ls_update_act)
+                                          er_delete   = DATA(lr_delete_act) ).
+
+    "verify
+    cl_abap_unit_assert=>assert_equals(
+        exp = VALUE if_csp_srv_d_modify_buffer=>ty_changed_draft_entity( instances_ref = lrt_instance )
+        act = ls_create_act ).
+
+    cl_abap_unit_assert=>assert_equals(
+        exp = VALUE if_csp_srv_d_modify_buffer=>ty_changed_draft_entity( instances_ref = lrt_instance )
+        act = ls_recreate_act ).
+
+    cl_abap_unit_assert=>assert_equals(
+        exp = VALUE if_csp_srv_d_modify_buffer=>ty_changed_draft_entity( instances_ref = lrt_instance )
+        act = ls_update_act ).
+
+    cl_abap_unit_assert=>assert_equals( exp = lrt_instance
+                                        act = CAST lth_entity=>tt_entity_for_modify( lr_delete_act ) ).
+
+  ENDMETHOD.
+
+
+  METHOD cleanup.
+
+    "exercise
+    mo_under_test->if_csp_srv_read_buffer~cleanup( ).
+    "verify
+    cl_abap_unit_assert=>assert_true( mo_common_implementation->get_protocol( )-cleanup-called ).
+
+  ENDMETHOD.
+
+
+  METHOD discard.
+    "prepare
+    DATA(lt_for_discard) = VALUE lth_entity=>tt_entity_for_modify( ( elem = `Discard` ) ).
+    "exercise
+    mo_under_test->discard( lt_for_discard ).
+    "verify
+    cl_abap_unit_assert=>assert_equals(
+        exp = lt_for_discard
+        act = mo_common_implementation->get_protocol( )-delete_in_luw-import-it_for_delete ).
+  ENDMETHOD.
+
+
+  METHOD update.
+    "prepare
+    DATA(lt_for_update) = VALUE lth_entity=>tt_entity_for_modify( ( elem = `Update` ) ).
+    DATA(lt_non_control_element) = VALUE ltd_common_implementation=>tt_element_name( ( `UPDATED_ELEMENT` ) ).
+
+    "exercise
+    mo_under_test->if_csp_srv_modify_buffer~update( it_entity_for_update   = lt_for_update
+                                                    it_non_control_element = lt_non_control_element ).
+    "verify
+    cl_abap_unit_assert=>assert_equals( exp = VALUE ltd_common_implementation=>ty_protocol-update-import(
+                                                        it_for_update          = lt_for_update
+                                                        it_non_control_element = lt_non_control_element )
+                                        act = mo_common_implementation->get_protocol( )-update-import ).
+  ENDMETHOD.
+
+
+  METHOD has_changes.
+    "prepare
+    mo_common_members->if_csp_srv_change_buf_members~set_changed( ).
+    "exercise
+    DATA(lv_has_changes) = mo_under_test->if_csp_srv_modify_buffer~has_changes( ).
+    "verify
+    cl_abap_unit_assert=>assert_true( lv_has_changes ).
+  ENDMETHOD.
+
+
+  METHOD get_buffer_table.
+
+    DATA lt_buffer_act TYPE lth_entity=>tt_entity_for_modify.
+
+    "prepare
+    mo_common_members->new_generic_buffer_table( ).
+    DATA(lrt_buffer) = NEW lth_entity=>tt_entity_for_modify( CAST
+                                                             lth_entity=>tt_entity_for_modify( mo_common_members->if_csp_srv_change_buf_members~mrt_buffer )->* ).
+
+    "exercise
+    mo_under_test->if_csp_srv_read_buffer~get_buffer_table( IMPORTING et_buffer = lt_buffer_act ).
+
+    "verify
+    cl_abap_unit_assert=>assert_equals( exp = lrt_buffer->*
+                                        act = lt_buffer_act ).
+
+  ENDMETHOD.
+
+
+  METHOD set_read_authority_status.
+    " Prepare
+    DATA(lt_instance) = VALUE lth_entity=>tt_entity_for_modify( ( elem = `SET_READ_AUTHORITY_STATUS` ) ).
+    " Exercise
+    mo_under_test->if_csp_srv_read_buffer~set_read_authority_status(
+        it_instance              = lt_instance
+        iv_read_authority_status = c_read_authority_status-authorized ).
+    " Verify
+    mo_common_read_impl->assert_received_input( VALUE #(
+                                                    read_authority_status = VALUE #(
+                                                        instance              = lt_instance
+                                                        read_authority_status = c_read_authority_status-authorized  ) ) ).
+  ENDMETHOD.
+
+
+  METHOD synchronize_buffer.
+
+    " Prepare
+    DATA(lt_create) = VALUE lth_entity=>tt_entity_for_modify( ( elem = `SYNC_CREATE` ) ).
+    DATA(lt_recreate) = VALUE lth_entity=>tt_entity_for_modify( ( elem = `SYNC_RECREATE` ) ).
+    DATA(lt_update) = VALUE lth_entity=>tt_entity_for_modify( ( elem = `SYNC_UPDATE` ) ).
+    " Exercise
+    mo_under_test->if_csp_srv_modify_buffer~synchronize_buffer( it_content_for_create   = lt_create
+                                                                it_content_for_recreate = lt_recreate
+                                                                it_content_for_update   = lt_update ).
+
+    " Verify
+    DATA(ls_exp_input) = VALUE mo_common_implementation->ty_protocol-synchronize_buffer(
+                                   it_content_for_create   = lt_create
+                                   it_content_for_recreate = lt_recreate
+                                   it_content_for_update   = lt_update ).
+
+    cl_abap_unit_assert=>assert_equals( exp = ls_exp_input
+                                        act = mo_common_implementation->get_protocol( )-synchronize_buffer ).
+
+  ENDMETHOD.
+
+
+  METHOD get_state.
+    "prepare
+    mo_common_members->new_generic_buffer_table( ).
+    mo_common_members->set_entity_name( ).
+
+    "exercise
+    DATA(lt_state_act) = mo_buffer->if_csp_rt_observable_service~get_state( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_equals(
+        exp = VALUE if_csp_rt_observable_service=>tt_parameter(
+                  ( name  = cl_csp_srv_d_change_buffer=>c_parameter_name-mv_entity_name
+                    value = REF #( mo_common_members->if_csp_srv_change_buf_members~mv_entity_name ) )
+                  ( name = cl_csp_srv_d_change_buffer=>c_parameter_name-mrt_buffer      value = mo_common_members->if_csp_srv_change_buf_members~mrt_buffer ) )
+        act = lt_state_act ).
+  ENDMETHOD.
+
+
+  METHOD edit_for_new_buf_record.
+    "prepare
+    mo_common_members->new_buffer_table_for_root( ).
+    DATA(lt_read_result) = mo_entity->get_read_result( it_instance = VALUE #( ( 1 ) ) ).
+    "exercise
+    mo_under_test->set_editable( it_entity_with_pct_data = lt_read_result ).
+    "verify
+    DATA(lt_buffer_exp) = mo_entity->get_buffer_table(
+                              it_instance   = VALUE #( ( 1 ) )
+                              is_operations = VALUE #( operation           = c_buffer_operation-create
+                                                       operation_on_active = c_operation_on_active-unchanged ) ).
+    verify_buffer_table( lt_buffer_exp ).
+    cl_abap_unit_assert=>assert_true( mo_common_members->if_csp_srv_change_buf_members~mv_has_changes ).
+  ENDMETHOD.
+
+
+  METHOD edit_multiple.
+    "prepare
+    mo_common_members->new_buffer_table_for_root( ).
+    DATA(lt_read_result) = mo_entity->get_read_result( it_instance = VALUE #( ( 1 ) ( 2 ) ) ).
+    "exercise
+    mo_under_test->set_editable( it_entity_with_pct_data = lt_read_result ).
+    "verify
+    DATA(lt_buffer_exp) = mo_entity->get_buffer_table(
+                              it_instance   = VALUE #( ( 1 ) ( 2 ) )
+                              is_operations = VALUE #( operation           = c_buffer_operation-create
+                                                       operation_on_active = c_operation_on_active-unchanged ) ).
+    verify_buffer_table( lt_buffer_exp ).
+    cl_abap_unit_assert=>assert_true( mo_common_members->if_csp_srv_change_buf_members~mv_has_changes ).
+  ENDMETHOD.
+
+
+  METHOD edit_discarded.
+
+    "prepare
+    DATA(lt_buffer_prep) = mo_entity->get_buffer_table(
+                               it_instance   = VALUE #( ( 1 ) ( 2 ) )
+                               is_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                                        operation           = c_buffer_operation-delete ) ).
+    mo_common_members->new_buffer_table_for_root( lt_buffer_prep ).
+    DATA(lt_read_result) = mo_entity->get_read_result( it_instance = VALUE #( ( 1 ) ( 2 ) ) ).
+
+    "exercise
+    mo_under_test->set_editable( it_entity_with_pct_data = lt_read_result ).
+
+    "verify
+    DATA(lt_buffer_exp) = mo_entity->get_buffer_table(
+                              it_instance   = VALUE #( ( 1 ) ( 2 ) )
+                              is_operations = VALUE #( operation           = c_buffer_operation-recreate
+                                                       operation_on_active = c_operation_on_active-unchanged ) ).
+    verify_buffer_table( lt_buffer_exp ).
+    cl_abap_unit_assert=>assert_true( mo_common_members->if_csp_srv_change_buf_members~mv_has_changes ).
+
+  ENDMETHOD.
+
+
+  METHOD edit_discarded_non_discarded.
+
+    "prepare
+    DATA(lt_buffer_prep) = mo_entity->get_buffer_table(
+                               it_instance   = VALUE #( ( 1 ) )
+                               is_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                                        operation           = c_buffer_operation-delete ) ).
+    mo_common_members->new_buffer_table_for_root( lt_buffer_prep ).
+    DATA(lt_read_result) = mo_entity->get_read_result( it_instance = VALUE #( ( 1 ) ( 2 ) ) ).
+
+    "exercise
+    mo_under_test->set_editable( it_entity_with_pct_data = lt_read_result ).
+
+    "verify
+    DATA(lt_buffer_exp1) = mo_entity->get_buffer_table(
+                               it_instance   = VALUE #( ( 1 ) )
+                               is_operations = VALUE #( operation           = c_buffer_operation-recreate
+                                                        operation_on_active = c_operation_on_active-unchanged ) ).
+
+    DATA(lt_buffer_exp2) = mo_entity->get_buffer_table(
+                               it_instance   = VALUE #( ( 2 ) )
+                               is_operations = VALUE #( operation           = c_buffer_operation-create
+                                                        operation_on_active = c_operation_on_active-unchanged ) ).
+
+    verify_buffer_table( VALUE #( ( LINES OF lt_buffer_exp1 )
+                                  ( LINES OF lt_buffer_exp2 ) ) ).
+    cl_abap_unit_assert=>assert_true( mo_common_members->if_csp_srv_change_buf_members~mv_has_changes ).
+
+  ENDMETHOD.
+
+
+  METHOD set_loaded_for_update_delete.
+    "prepare
+    DATA(lt_buffer_prep) = mo_entity->get_buffer_table(
+                               it_instance   = VALUE #( ( 1 ) )
+                               is_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                                        operation           = c_buffer_operation-delete ) ).
+    mo_common_members->new_buffer_table_for_root( lt_buffer_prep ).
+    DATA(lt_loaded) = mo_entity->get_buffer_table(
+                          it_instance   = VALUE #( ( 2 ) ( 3 ) )
+                          is_control    = VALUE #( field1 = 1
+                                                   field2 = 1 )
+                          is_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                                   operation           = c_buffer_operation-delete ) ).
+
+    "exercise
+    mo_under_test->set_loaded_for_update_delete( lt_loaded ).
+
+    "verify
+    DATA(lt_buffer_exp) = VALUE tt_root_for_buffering( BASE lt_buffer_prep
+                                                       FOR <loaded> IN lt_loaded
+                                                       ( <loaded> ) ).
+    verify_buffer_table( lt_buffer_exp ).
+  ENDMETHOD.
+
+
+  METHOD verify_buffer_table.
+    FIELD-SYMBOLS <lt_buffer_act> TYPE tt_root_for_buffering.
+
+    ASSIGN mo_common_members->if_csp_srv_change_buf_members~mrt_buffer->* TO <lt_buffer_act>.
+    cl_abap_unit_assert=>assert_equals( exp = it_buffer_exp
+                                        act = <lt_buffer_act> ).
+  ENDMETHOD.
+
+
+  METHOD delete_merge_to_obsolete.
+    " Prepare
+    DATA(lt_prep_buf) = mo_entity->get_buffer_table(
+                            it_instance   = VALUE #( ( 1 ) )
+                            is_operations = VALUE #( operation           = c_buffer_operation-create
+                                                     operation_on_active = c_operation_on_active-create )
+                            is_control    = VALUE #( key = 1 ) ).
+    mo_common_members->new_buffer_table_for_root( lt_prep_buf ).
+
+    DATA(lt_pkey) = mo_entity->get_pkeys( it_instance = VALUE #( ( 1 ) ) ).
+
+    " Exercise
+    mo_under_test->if_csp_srv_modify_buffer~delete( lt_pkey ).
+
+    " Verify
+    verify_buffer_table( mo_entity->get_buffer_table(
+                             it_instance   = VALUE #( ( 1 ) )
+                             is_operations = VALUE #( operation           = c_buffer_operation-create
+                                                      operation_on_active = c_operation_on_active-redelete ) ) ).
+    cl_abap_unit_assert=>assert_true( mo_common_members->if_csp_srv_change_buf_members~mv_has_changes ).
+  ENDMETHOD.
+
+
+  METHOD delete_merge_to_op_delete.
+    " Prepare
+    DATA(lt_prep_buf) = mo_entity->get_buffer_table(
+                            it_instance   = VALUE #( ( 1 ) )
+                            is_operations = VALUE #( operation           = c_buffer_operation-null
+                                                     operation_on_active = c_operation_on_active-create ) ).
+    mo_common_members->new_buffer_table_for_root( lt_prep_buf ).
+    DATA(lt_pkey) = mo_entity->get_pkeys( it_instance = VALUE #( ( 1 ) ) ).
+
+    " Exercise
+    mo_under_test->if_csp_srv_modify_buffer~delete( lt_pkey ).
+
+    " Verify
+    verify_buffer_table( mo_entity->get_buffer_table(
+                             it_instance   = VALUE #( ( 1 ) )
+                             is_operations = VALUE #( operation           = c_buffer_operation-update
+                                                      operation_on_active = c_operation_on_active-redelete ) ) ).
+    cl_abap_unit_assert=>assert_true( mo_common_members->if_csp_srv_change_buf_members~mv_has_changes ).
+  ENDMETHOD.
+
+
+  METHOD delete_merge_to_op_update.
+    " Prepare
+    DATA(lt_prep_buf) = mo_entity->get_buffer_table(
+                            it_instance   = VALUE #( ( 1 ) )
+                            is_operations = VALUE #( operation           = c_buffer_operation-null
+                                                     operation_on_active = c_operation_on_active-unchanged ) ).
+    mo_common_members->new_buffer_table_for_root( lt_prep_buf ).
+    DATA(lt_pkey) = mo_entity->get_pkeys( it_instance = VALUE #( ( 1 ) ) ).
+
+    " Exercise
+    mo_under_test->if_csp_srv_modify_buffer~delete( lt_pkey ).
+
+    " Verify
+    verify_buffer_table( mo_entity->get_buffer_table(
+                             it_instance   = VALUE #( ( 1 ) )
+                             is_operations = VALUE #( operation           = c_buffer_operation-update
+                                                      operation_on_active = c_operation_on_active-delete ) ) ).
+    cl_abap_unit_assert=>assert_true( mo_common_members->if_csp_srv_change_buf_members~mv_has_changes ).
+  ENDMETHOD.
+
+
+  METHOD delete_without_data.
+
+    " prepare
+    mo_common_members->new_buffer_table_for_root( ).
+    DATA(lt_pkey) = mo_entity->get_pkeys( VALUE #( ) ).
+
+    " Exercise
+    mo_under_test->if_csp_srv_modify_buffer~delete( lt_pkey ).
+
+    "verify
+    verify_buffer_table( VALUE #( ) ).
+    cl_abap_unit_assert=>assert_false( mo_common_members->if_csp_srv_change_buf_members~mv_has_changes ).
+  ENDMETHOD.
+
+
+  METHOD delete_wo_merge_not_allowed.
+    " prepare
+    mo_common_members->new_buffer_table_for_root( ).
+    DATA(lt_pkey) = mo_entity->get_pkeys( it_instance = VALUE #( ( 1 ) ) ).
+
+    " Exercise
+    TRY.
+        mo_under_test->if_csp_srv_modify_buffer~delete( lt_pkey ).
+      CATCH cx_csp_srv_internal INTO DATA(lx_internal) ##no_handler.
+    ENDTRY.
+    " verify
+    cl_abap_unit_assert=>assert_bound( lx_internal ).
+    cl_abap_unit_assert=>assert_false( mo_common_members->if_csp_srv_change_buf_members~mv_has_changes ).
+  ENDMETHOD.
+
+
+  METHOD delete_multiple.
+    " Prepare
+    DATA(lt_prep_buf) = mo_entity->get_buffer_table(
+                            it_instance   = VALUE #( ( 1 ) ( 2 ) )
+                            is_operations = VALUE #( operation           = c_buffer_operation-null
+                                                     operation_on_active = c_operation_on_active-unchanged ) ).
+    mo_common_members->new_buffer_table_for_root( lt_prep_buf ).
+    DATA(lt_pkey) = mo_entity->get_pkeys( it_instance = VALUE #( ( 1 ) ( 2 ) ) ).
+
+    " Exercise
+    mo_under_test->if_csp_srv_modify_buffer~delete( lt_pkey ).
+
+    " Verify
+    verify_buffer_table( mo_entity->get_buffer_table(
+                             it_instance   = VALUE #( ( 1 ) ( 2 ) )
+                             is_operations = VALUE #( operation           = c_buffer_operation-update
+                                                      operation_on_active = c_operation_on_active-delete ) ) ).
+    cl_abap_unit_assert=>assert_true( mo_common_members->if_csp_srv_change_buf_members~mv_has_changes ).
+  ENDMETHOD.
+
+ENDCLASS.
+
+
+
+" **** ltc_calc_op
+CLASS ltc_calc_op DEFINITION
+  ABSTRACT
+  FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT.
+
+  PROTECTED SECTION.
+
+    DATA mo_under_test           TYPE REF TO lcl_operation_calc.
+    DATA ms_existing_operations  TYPE if_csp_srv_change_buf_op_calc=>ty_operations.
+    DATA ms_resulting_operations TYPE if_csp_srv_change_buf_op_calc=>ty_operations.
+    DATA mo_dump_wrapper_double  TYPE REF TO td_csp_exc_dump_wrapper.
+
+    CONSTANTS c_entity_name TYPE ty_entity_name VALUE `ROOT`.
+
+    METHODS execute_merge ABSTRACT.
+    METHODS execute_merge_with_catch    RETURNING VALUE(rx_exc) TYPE REF TO cx_csp_srv_internal.
+    METHODS verify_resulting_operations IMPORTING is_exp        TYPE if_csp_srv_change_buf_op_calc=>ty_operations.
+
+    METHODS act_null_buffer_none   FOR TESTING.
+    METHODS act_null_buffer_create FOR TESTING.
+    METHODS act_null_buffer_update FOR TESTING.
+    METHODS act_null_buffer_delete FOR TESTING.
+
+  PRIVATE SECTION.
+    METHODS setup.
+
+ENDCLASS.
+
+
+
+CLASS ltc_calc_op IMPLEMENTATION.
+
+  METHOD setup.
+
+    mo_under_test = NEW #( c_entity_name ).
+    CLEAR ms_existing_operations.
+    CLEAR ms_resulting_operations.
+    td_csp_exception_exit=>allow_exit_from_shortdumps( ).
+    mo_dump_wrapper_double = td_csp_exc_dump_wrapper=>create_and_inject( ).
+
+  ENDMETHOD.
+
+
+  METHOD execute_merge_with_catch.
+    TRY.
+        execute_merge( ).
+      CATCH cx_csp_srv_internal INTO rx_exc ##no_handler.
+    ENDTRY.
+  ENDMETHOD.
+
+
+  METHOD verify_resulting_operations.
+    cl_abap_unit_assert=>assert_equals( exp = is_exp
+                                        act = ms_resulting_operations ).
+  ENDMETHOD.
+
+
+  METHOD act_null_buffer_none.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-null
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_null_buffer_create.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-null
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_null_buffer_update.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-null
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_null_buffer_delete.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-null
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+ENDCLASS.
+
+
+
+" **** ltc calc_op_for_create: testing the operation calculator for create operation
+CLASS ltc_calc_op_for_create DEFINITION
+  INHERITING FROM ltc_calc_op
+  FINAL
+  FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT.
+
+  PROTECTED SECTION.
+    METHODS execute_merge REDEFINITION.
+
+  PRIVATE SECTION.
+    METHODS new_record           FOR TESTING.
+
+    "methods for existing operation on active: none
+    METHODS act_none_buffer_none FOR TESTING.
+    METHODS act_none_buffer_c    FOR TESTING.
+    METHODS act_none_buffer_u    FOR TESTING.
+    METHODS act_none_buffer_d    FOR TESTING.
+
+    "methods for existing operation_on_active: create
+    METHODS act_c_buffer_none    FOR TESTING.
+    METHODS act_c_buffer_c       FOR TESTING.
+    METHODS act_c_buffer_u       FOR TESTING.
+    METHODS act_c_buffer_d       FOR TESTING.
+
+    "methods for existing operation_on_active: update
+    METHODS act_u_buffer_none    FOR TESTING.
+    METHODS act_u_buffer_c       FOR TESTING.
+    METHODS act_u_buffer_u       FOR TESTING.
+    METHODS act_u_buffer_d       FOR TESTING.
+
+    "methods for existing operation_on_active: delete
+    METHODS act_d_buffer_none    FOR TESTING.
+    METHODS act_d_buffer_c       FOR TESTING.
+    METHODS act_d_buffer_u       FOR TESTING.
+    METHODS act_d_buffer_d       FOR TESTING.
+    METHODS act_d_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: re-create (R)
+    METHODS act_r_buffer_none    FOR TESTING.
+    METHODS act_r_buffer_c       FOR TESTING.
+    METHODS act_r_buffer_u       FOR TESTING.
+    METHODS act_r_buffer_d       FOR TESTING.
+
+    "methods for existing operation_on_active: re-create (L)
+    METHODS act_l_buffer_none    FOR TESTING.
+    METHODS act_l_buffer_c       FOR TESTING.
+    METHODS act_l_buffer_u       FOR TESTING.
+    METHODS act_l_buffer_d       FOR TESTING.
+
+
+ENDCLASS.
+
+
+
+CLASS ltc_calc_op_for_create IMPLEMENTATION.
+
+  METHOD execute_merge.
+    ms_resulting_operations = mo_under_test->if_csp_srv_change_buf_op_calc~merge_create( ms_existing_operations ).
+  ENDMETHOD.
+
+
+  METHOD new_record.
+    "exercise
+    ms_resulting_operations = mo_under_test->if_csp_srv_change_buf_op_calc~get_initial_for_create( ).
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-create
+                                          operation           = c_buffer_operation-create ) ).
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_c.
+
+    "prep invalid state of existing operations
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-create ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_none.
+    "prep invalid state of existing operations
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-null ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_u.
+
+    "prep invalid state of existing operations
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-update ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_d.
+
+    "prep
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-delete ).
+
+*    "exec
+*    DATA(lx_exc) = execute_merge_with_catch( ).
+*
+*    "veri
+*    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+    "exec
+    execute_merge( ).
+
+    "veri
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-create
+                                          operation           = c_buffer_operation-recreate ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_none.
+    "prep: create twice not possible
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-null ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_c.
+
+    "prep: create twice not possible
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-create ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_u.
+    "prep: create twice not possible
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-update ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_d.
+    "prep: invalid state of existing operations
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-delete ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_none.
+
+    "prep: create twice not possible
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-null ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_c.
+
+    "prep: inconsistent state of existing operations
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-create ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_u.
+
+    "prep: create twice not possible
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-update ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_d.
+
+    "prep: inconsistent state of existing operations
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-delete ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_none.
+
+    "prep
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-null ).
+
+    "exec
+    execute_merge( ).
+
+    "veri
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-recreate
+                                          operation           = c_buffer_operation-recreate ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_c.
+
+    "prep
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-create ).
+
+    "exec
+    execute_merge( ).
+
+    "veri
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-recreate
+                                          operation           = c_buffer_operation-create ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_u.
+
+    "prep
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-update ).
+
+    "exec
+    execute_merge( ).
+
+    "veri
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-recreate
+                                          operation           = c_buffer_operation-recreate ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_d.
+    "prep: inconsistent state of existing operations
+    "Delete draft means no operation on active
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-delete ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_none.
+    "prep: create twice not possible
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-null ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_c.
+
+    "prep: create twice not possible
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-create ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_u.
+
+    "prep: create twice not possible
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-update ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_d.
+
+    "prep: invalid state of existing operations
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-delete ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_none.
+    "prep
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-null ).
+
+    "exec
+    execute_merge( ).
+
+    "veri
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-create
+                                          operation           = c_buffer_operation-recreate ) ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_c.
+    "prep
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-create ).
+
+    "exec
+    execute_merge( ).
+
+    "veri
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-create
+                                          operation           = c_buffer_operation-create ) ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_u.
+    "prep
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-update ).
+
+    "exec
+    execute_merge( ).
+
+    "veri
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-create
+                                          operation           = c_buffer_operation-recreate ) ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_d.
+    "prep: invalid state of existing operations
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-delete ).
+
+    "exec
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "veri
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_r.
+    "prep
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exec
+    execute_merge( ).
+
+    "veri
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-recreate
+                                          operation           = c_buffer_operation-recreate ) ).
+  ENDMETHOD.
+
+ENDCLASS.
+
+
+
+" **** ltc_calc_op_for_update
+CLASS ltc_calc_op_for_update DEFINITION
+  INHERITING FROM ltc_calc_op
+  FINAL
+  FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT.
+
+  PROTECTED SECTION.
+    METHODS execute_merge REDEFINITION.
+
+  PRIVATE SECTION.
+
+    METHODS new_record           FOR TESTING.
+
+    "methods for existing operation on active: none
+    METHODS act_none_buffer_none FOR TESTING.
+    METHODS act_none_buffer_c    FOR TESTING.
+    METHODS act_none_buffer_u    FOR TESTING.
+    METHODS act_none_buffer_d    FOR TESTING.
+    METHODS act_none_buffer_r    FOR TESTING.
+
+    "methods for existing operation_on_active: create
+    METHODS act_c_buffer_none    FOR TESTING.
+    METHODS act_c_buffer_c       FOR TESTING.
+    METHODS act_c_buffer_u       FOR TESTING.
+    METHODS act_c_buffer_d       FOR TESTING.
+    METHODS act_c_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: update
+    METHODS act_u_buffer_none    FOR TESTING.
+    METHODS act_u_buffer_c       FOR TESTING.
+    METHODS act_u_buffer_u       FOR TESTING.
+    METHODS act_u_buffer_d       FOR TESTING.
+    METHODS act_u_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: delete
+    METHODS act_d_buffer_none    FOR TESTING.
+    METHODS act_d_buffer_c       FOR TESTING.
+    METHODS act_d_buffer_u       FOR TESTING.
+    METHODS act_d_buffer_d       FOR TESTING.
+    METHODS act_d_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: re-create (R)
+    METHODS act_r_buffer_none    FOR TESTING.
+    METHODS act_r_buffer_c       FOR TESTING.
+    METHODS act_r_buffer_u       FOR TESTING.
+    METHODS act_r_buffer_d       FOR TESTING.
+    METHODS act_r_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: re-delete (L)
+    METHODS act_l_buffer_none    FOR TESTING.
+    METHODS act_l_buffer_c       FOR TESTING.
+    METHODS act_l_buffer_u       FOR TESTING.
+    METHODS act_l_buffer_d       FOR TESTING.
+    METHODS act_l_buffer_r       FOR TESTING.
+
+ENDCLASS.
+
+
+
+CLASS ltc_calc_op_for_update IMPLEMENTATION.
+
+  METHOD execute_merge.
+    ms_resulting_operations = mo_under_test->if_csp_srv_change_buf_op_calc~merge_update( ms_existing_operations ).
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-create
+                                          operation           = c_buffer_operation-create ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-create
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-create
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-update
+                                          operation           = c_buffer_operation-create ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-update
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-update
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-update
+                                          operation           = c_buffer_operation-create ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-update
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-update
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD new_record.
+
+    "For drafts, it is expected that a record has been loaded into the buffer previously, thus no initial operations can be supplied
+
+    " Exercise
+    mo_under_test->if_csp_srv_change_buf_op_calc~get_initial_for_update( ).
+
+    " Verify
+    mo_dump_wrapper_double->assert_input( VALUE #( raise_shortdump = VALUE #(
+                                                       ( call_index = 1
+                                                         exception  = NEW cx_csp_srv_internal( ) ) ) ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_none.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-recreate
+                                          operation           = c_buffer_operation-update ) ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_c.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-recreate
+                                          operation           = c_buffer_operation-create ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_u.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-recreate
+                                          operation           = c_buffer_operation-update ) ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_d.
+    "prepare: invalid state of existing operations
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_c.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_u.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_d.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-create
+                                          operation           = c_buffer_operation-recreate ) ).
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_not_bound( lx_exc ).
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-update
+                                          operation           = c_buffer_operation-recreate ) ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-recreate
+                                          operation           = c_buffer_operation-recreate ) ).
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_not_bound( lx_exc ).
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-update
+                                          operation           = c_buffer_operation-recreate ) ).
+  ENDMETHOD.
+
+ENDCLASS.
+
+
+
+" **** ltc_calc_op_for_delete
+CLASS ltc_calc_op_for_delete DEFINITION
+  INHERITING FROM ltc_calc_op
+  FINAL
+  FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT.
+
+  PROTECTED SECTION.
+    METHODS execute_merge REDEFINITION.
+
+  PRIVATE SECTION.
+
+    "methods for existing operation on active: none
+    METHODS act_none_buffer_none FOR TESTING.
+    METHODS act_none_buffer_c    FOR TESTING.
+    METHODS act_none_buffer_u    FOR TESTING.
+    METHODS act_none_buffer_d    FOR TESTING.
+    METHODS act_none_buffer_r    FOR TESTING.
+
+    "methods for existing operation_on_active: create
+    METHODS act_c_buffer_none    FOR TESTING.
+    METHODS act_c_buffer_c       FOR TESTING.
+    METHODS act_c_buffer_u       FOR TESTING.
+    METHODS act_c_buffer_d       FOR TESTING.
+    METHODS act_c_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: update
+    METHODS act_u_buffer_none    FOR TESTING.
+    METHODS act_u_buffer_c       FOR TESTING.
+    METHODS act_u_buffer_u       FOR TESTING.
+    METHODS act_u_buffer_d       FOR TESTING.
+    METHODS act_u_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: delete
+    METHODS act_d_buffer_none    FOR TESTING.
+    METHODS act_d_buffer_c       FOR TESTING.
+    METHODS act_d_buffer_u       FOR TESTING.
+    METHODS act_d_buffer_d       FOR TESTING.
+    METHODS act_d_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: re-create (R)
+    METHODS act_r_buffer_none    FOR TESTING.
+    METHODS act_r_buffer_c       FOR TESTING.
+    METHODS act_r_buffer_u       FOR TESTING.
+    METHODS act_r_buffer_d       FOR TESTING.
+    METHODS act_r_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: re-create (L)
+    METHODS act_l_buffer_none    FOR TESTING.
+    METHODS act_l_buffer_c       FOR TESTING.
+    METHODS act_l_buffer_u       FOR TESTING.
+    METHODS act_l_buffer_d       FOR TESTING.
+    METHODS act_l_buffer_r       FOR TESTING.
+
+
+
+
+ENDCLASS.
+
+
+
+CLASS ltc_calc_op_for_delete IMPLEMENTATION.
+
+  METHOD act_c_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-redelete
+                                          operation           = c_buffer_operation-create ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-redelete
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-redelete
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-create ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-create ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_none.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_u.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-update ) ).
+
+  ENDMETHOD.
+
+
+  METHOD execute_merge.
+    ms_resulting_operations = mo_under_test->merge_delete( ms_existing_operations ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_none.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-update ) ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_c.
+    "TB: R-C is an inconsistent state
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-create ) ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_u.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-update ) ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_d.
+    "TB: R-D is an inconsistent state
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_none.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_c.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_u.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_d.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-redelete
+                                          operation           = c_buffer_operation-update ) ).
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_not_bound( lx_exc ).
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-recreate ) ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-update ) ).
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-recreate ).
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_not_bound( lx_exc ).
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-delete
+                                          operation           = c_buffer_operation-recreate ) ).
+  ENDMETHOD.
+
+ENDCLASS.
+
+
+
+" **** ltc_calc_op_for_delete_in_luw
+CLASS ltc_calc_op_for_delete_in_luw DEFINITION
+  INHERITING FROM ltc_calc_op
+  FINAL
+  FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT.
+
+  PROTECTED SECTION.
+    METHODS execute_merge REDEFINITION.
+
+  PRIVATE SECTION.
+    METHODS new_record           FOR TESTING.
+
+    "methods for existing operation on active: none
+    METHODS act_none_buffer_none FOR TESTING.
+    METHODS act_none_buffer_c    FOR TESTING.
+    METHODS act_none_buffer_u    FOR TESTING.
+    METHODS act_none_buffer_d    FOR TESTING.
+    METHODS act_none_buffer_r    FOR TESTING.
+
+    "methods for existing operation_on_active: create
+    METHODS act_c_buffer_none    FOR TESTING.
+    METHODS act_c_buffer_c       FOR TESTING.
+    METHODS act_c_buffer_u       FOR TESTING.
+    METHODS act_c_buffer_d       FOR TESTING.
+    METHODS act_c_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: update
+    METHODS act_u_buffer_none    FOR TESTING.
+    METHODS act_u_buffer_c       FOR TESTING.
+    METHODS act_u_buffer_u       FOR TESTING.
+    METHODS act_u_buffer_d       FOR TESTING.
+    METHODS act_u_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: delete
+    METHODS act_d_buffer_none    FOR TESTING.
+    METHODS act_d_buffer_c       FOR TESTING.
+    METHODS act_d_buffer_u       FOR TESTING.
+    METHODS act_d_buffer_d       FOR TESTING.
+    METHODS act_d_buffer_r       FOR TESTING.
+
+    "methods for existing operation on active: recreate
+    METHODS act_r_buffer_r       FOR TESTING.
+
+    "methods for existing operation on active: redelete
+    METHODS act_l_buffer_r       FOR TESTING.
+
+ENDCLASS.
+
+
+
+CLASS ltc_calc_op_for_delete_in_luw IMPLEMENTATION.
+
+  METHOD act_c_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( obsolete = abap_true ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( obsolete = abap_true ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( obsolete = abap_true ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( obsolete = abap_true ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_none.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_u.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+
+  ENDMETHOD.
+
+
+  METHOD execute_merge.
+    ms_resulting_operations = mo_under_test->if_csp_srv_change_buf_op_calc~merge_delete_in_luw( ms_existing_operations ).
+  ENDMETHOD.
+
+
+  METHOD new_record.
+    "exercise
+    ms_resulting_operations = mo_under_test->if_csp_srv_change_buf_op_calc~get_initial_for_delete_in_luw( ).
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_not_bound( lx_exc ).
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_exc ).
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_not_bound( lx_exc ).
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_r.
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_exc) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_not_bound( lx_exc ).
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-delete ) ).
+  ENDMETHOD.
+
+ENDCLASS.
+
+
+
+" **** ltc_calc_op_for_edit
+CLASS ltc_calc_op_for_edit DEFINITION
+  INHERITING FROM ltc_calc_op
+  FINAL
+  FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT.
+
+  PROTECTED SECTION.
+    METHODS execute_merge REDEFINITION.
+  PRIVATE SECTION.
+
+    METHODS new_record           FOR TESTING.
+
+    "methods for existing operation on active: none
+    METHODS act_none_buffer_none FOR TESTING.
+    METHODS act_none_buffer_c    FOR TESTING.
+    METHODS act_none_buffer_u    FOR TESTING.
+    METHODS act_none_buffer_d    FOR TESTING.
+    METHODS act_none_buffer_r    FOR TESTING.
+
+    "methods for existing operation_on_active: create
+    METHODS act_c_buffer_none    FOR TESTING.
+    METHODS act_c_buffer_c       FOR TESTING.
+    METHODS act_c_buffer_u       FOR TESTING.
+    METHODS act_c_buffer_d       FOR TESTING.
+    METHODS act_c_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: recreate
+    METHODS act_r_buffer_none    FOR TESTING.
+    METHODS act_r_buffer_c       FOR TESTING.
+    METHODS act_r_buffer_u       FOR TESTING.
+    METHODS act_r_buffer_d       FOR TESTING.
+    METHODS act_r_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: redelete
+    METHODS act_l_buffer_none    FOR TESTING.
+    METHODS act_l_buffer_c       FOR TESTING.
+    METHODS act_l_buffer_u       FOR TESTING.
+    METHODS act_l_buffer_d       FOR TESTING.
+    METHODS act_l_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: update
+    METHODS act_u_buffer_none    FOR TESTING.
+    METHODS act_u_buffer_c       FOR TESTING.
+    METHODS act_u_buffer_u       FOR TESTING.
+    METHODS act_u_buffer_d       FOR TESTING.
+    METHODS act_u_buffer_r       FOR TESTING.
+
+    "methods for existing operation_on_active: delete
+    METHODS act_d_buffer_none    FOR TESTING.
+    METHODS act_d_buffer_c       FOR TESTING.
+    METHODS act_d_buffer_u       FOR TESTING.
+    METHODS act_d_buffer_d       FOR TESTING.
+    METHODS act_d_buffer_r       FOR TESTING.
+
+ENDCLASS.
+
+
+
+CLASS ltc_calc_op_for_edit IMPLEMENTATION.
+
+  METHOD execute_merge.
+    ms_resulting_operations = mo_under_test->merge_edit( is_existing_operations = ms_existing_operations ).
+  ENDMETHOD.
+
+
+  METHOD new_record.
+    "exercise
+    ms_resulting_operations = mo_under_test->get_initial_for_edit( ).
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-create ) ).
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_d.
+
+    "edit discarded is the only allowed merge operation
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    execute_merge( ).
+
+    "verify
+    verify_resulting_operations( VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                          operation           = c_buffer_operation-recreate ) ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_c.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-create ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_d.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-delete ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_none.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-null ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_u.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-update ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_c_buffer_r.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-create
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_d_buffer_r.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-delete
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_l_buffer_r.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-redelete
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_none_buffer_r.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-unchanged
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_r_buffer_r.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-recreate
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+
+  METHOD act_u_buffer_r.
+
+    "prepare
+    ms_existing_operations = VALUE #( operation_on_active = c_operation_on_active-update
+                                      operation           = c_buffer_operation-recreate ).
+
+    "exercise
+    DATA(lx_srv_internal) = execute_merge_with_catch( ).
+
+    "verify
+    cl_abap_unit_assert=>assert_bound( lx_srv_internal ).
+
+  ENDMETHOD.
+
+ENDCLASS.
+
+" *********************************************************************
+" ** Tests for eventing
+" *********************************************************************
+CLASS ltc_eventing DEFINITION DEFERRED.
+CLASS cl_csp_srv_d_change_buffer DEFINITION LOCAL FRIENDS ltc_eventing.
+CLASS ltc_eventing DEFINITION FINAL FOR TESTING RISK LEVEL HARMLESS DURATION SHORT.
+
+  PRIVATE SECTION.
+    TYPES ty_read_authority_status TYPE ct_csp_read_authority_status=>element.
+    CONSTANTS: BEGIN OF c_read_authority_status_dummy,
+                 dummy TYPE ty_read_authority_status VALUE ct_csp_read_authority_status=>value-authorized,
+               END OF c_read_authority_status_dummy.
+
+    DATA mo_under_test         TYPE REF TO if_csp_srv_d_modify_buffer.
+    DATA mt_received_event_act TYPE ct_csp_entity_name=>standard_table.
+    DATA mt_dummy              TYPE lth_entity=>tt_entity_for_modify.
+
+    METHODS setup.
+    METHODS teardown.
+
+    METHODS on_buffer_access_started FOR EVENT buffer_access_started OF if_csp_srv_d_modify_buf_events IMPORTING v_entity_name.
+    METHODS assert_event_raised.
+
+    METHODS create                       FOR TESTING RAISING cx_static_check.
+    METHODS update                       FOR TESTING RAISING cx_static_check.
+    METHODS delete                       FOR TESTING RAISING cx_static_check.
+    METHODS has_changes                  FOR TESTING RAISING cx_static_check.
+    METHODS get_changes                  FOR TESTING RAISING cx_static_check.
+    METHODS set_editable                 FOR TESTING RAISING cx_static_check.
+    METHODS set_loaded_for_update_delete FOR TESTING RAISING cx_static_check.
+    METHODS get_buffer_table             FOR TESTING RAISING cx_static_check.
+    METHODS discard                      FOR TESTING.
+    METHODS set_read_authority_status    FOR TESTING.
+
+ENDCLASS.
+
+
+
+CLASS ltc_eventing IMPLEMENTATION.
+
+  METHOD setup.
+    DATA(lo_common_members_double) = NEW ltd_common_members( ).
+    lo_common_members_double->set_entity_name( ).
+    lo_common_members_double->new_generic_buffer_table( ).
+    DATA(lo_under_test) = NEW cl_csp_srv_d_change_buffer( lo_common_members_double ).
+    lo_under_test->mo_common_implementation = NEW ltd_common_implementation( ).
+    mo_under_test = lo_under_test.
+    SET HANDLER on_buffer_access_started FOR ALL INSTANCES ACTIVATION 'X'.
+  ENDMETHOD.
+
+
+  METHOD teardown.
+    SET HANDLER on_buffer_access_started FOR ALL INSTANCES ACTIVATION space.
+    CLEAR mt_received_event_act.
+  ENDMETHOD.
+
+
+  METHOD on_buffer_access_started.
+    APPEND v_entity_name TO mt_received_event_act.
+  ENDMETHOD.
+
+
+  METHOD assert_event_raised.
+    cl_abap_unit_assert=>assert_equals( exp = VALUE ct_csp_entity_name=>standard_table( ( lth_entity=>c_entity_name ) )
+                                        act = mt_received_event_act ).
+  ENDMETHOD.
+
+
+  METHOD create.
+    " Exercise
+    mo_under_test->if_csp_srv_modify_buffer~create( mt_dummy ).
+    " Verify
+    assert_event_raised( ).
+  ENDMETHOD.
+
+
+  METHOD update.
+    " Exercise
+    mo_under_test->if_csp_srv_modify_buffer~update( mt_dummy ).
+    " Verify
+    assert_event_raised( ).
+  ENDMETHOD.
+
+
+  METHOD delete.
+    " Exercise
+    mo_under_test->if_csp_srv_modify_buffer~delete( mt_dummy ).
+    " Verify
+    assert_event_raised( ).
+  ENDMETHOD.
+
+
+  METHOD has_changes.
+    " Exercise
+    mo_under_test->if_csp_srv_modify_buffer~has_changes( ).
+    " Verify
+    assert_event_raised( ).
+  ENDMETHOD.
+
+
+  METHOD get_changes.
+    " Exercise
+    mo_under_test->get_changes( ).
+    " Verify
+    assert_event_raised( ).
+  ENDMETHOD.
+
+
+  METHOD set_editable.
+    " Exercise
+    mo_under_test->set_editable( mt_dummy ).
+    " Verify
+    assert_event_raised( ).
+  ENDMETHOD.
+
+
+  METHOD set_loaded_for_update_delete.
+    " Exercise
+    mo_under_test->set_loaded_for_update_delete( mt_dummy ).
+    " Verify
+    assert_event_raised( ).
+  ENDMETHOD.
+
+
+  METHOD get_buffer_table.
+    " Exercise
+    mo_under_test->if_csp_srv_read_buffer~get_buffer_table( IMPORTING et_buffer = mt_dummy ).
+    " Verify
+    assert_event_raised( ).
+  ENDMETHOD.
+
+
+  METHOD discard.
+    "exercise
+    mo_under_test->discard( mt_dummy ).
+    "Verify
+    assert_event_raised( ).
+  ENDMETHOD.
+
+
+  METHOD set_read_authority_status.
+    " Exercise
+    mo_under_test->if_csp_srv_read_buffer~set_read_authority_status(
+        it_instance              = mt_dummy
+        iv_read_authority_status = c_read_authority_status_dummy-dummy ).
+    " Verify
+    assert_event_raised( ).
+  ENDMETHOD.
+
+ENDCLASS.
